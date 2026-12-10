@@ -156,7 +156,22 @@ details.backup { margin-top: 4px; }
 details.backup summary { cursor: pointer; color: var(--muted); font-weight: 500; }
 details.backup .body { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .estado { color: var(--muted); font-size: 13px; text-align: center; }
+.edo-pick { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: end; margin-top: 12px; }
+.edo-pick .field { flex: 1 1 240px; }
+.edo-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.edo-stat { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--bg); min-width: 0; }
+.edo-stat .v { font-family: var(--font-head); font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; margin-top: 2px; overflow-wrap: anywhere; }
+.edo-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.edo-chips .chip span { color: var(--fg); }
+.edo-rows { list-style: none; margin: 12px 0 0; padding: 0; }
+.edo-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.edo-row:first-child { border-top: 0; }
+.edo-row .m { font-family: var(--font-head); font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.edo-row .pill { justify-self: end; }
+.edo-empty { color: var(--muted); margin-top: 12px; }
+.edo-foot { margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--fg); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) {
+  .edo-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cards { grid-template-columns: 1fr; }
   h1 { font-size: 26px; }
   .days-n { font-size: 52px; }
@@ -237,6 +252,21 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     <div class="chips" id="chips"></div>
   </section>
 
+  <section class="card" id="estadoCard" aria-labelledby="edoT">
+    <h2 id="edoT" style="font-size:18px;font-weight:600">Estado de cuenta</h2>
+    <div class="edo-pick no-print">
+      <label class="field"><span>Persona</span>
+        <select id="edoPersona"></select>
+      </label>
+      <div class="actions" style="margin-top:0">
+        <button class="btn small" type="button" id="edoCopiar" disabled>Copiar texto</button>
+        <button class="btn small primary" type="button" id="edoPdf" disabled>Descargar PDF</button>
+      </div>
+    </div>
+    <p class="muted no-print" id="edoMsg" role="status" style="margin-top:8px"></p>
+    <div id="edoBody"></div>
+  </section>
+
   <form class="card form" id="form" novalidate>
     <h2 id="formT">Nuevo gasto</h2>
     <div class="grid">
@@ -310,6 +340,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 (function () {
   var CFG = { goal: 500000, bonus: 60000, start: '2026-10-27', end: '2027-01-25' };
@@ -477,6 +508,85 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     $('cardsSum').textContent = 'Suma de las tres: ' + money(total);
   }
 
+  var edoSel = '';
+  function personKey(n) { return (n || '').trim().toLowerCase() || '(sin nombre)'; }
+  function edoData() {
+    var map = {}, order = [];
+    state.expenses.forEach(function (e) {
+      var k = personKey(e.persona);
+      if (!map[k]) { map[k] = { name: e.persona.trim() || 'Sin nombre', list: [] }; order.push(k); }
+      map[k].list.push(e);
+    });
+    order.sort(function (a, b) { return map[a].name.localeCompare(map[b].name, 'es'); });
+    return { map: map, order: order };
+  }
+  function edoTotals(list) {
+    var total = sum(list);
+    var pend = sum(list.filter(function (e) { return !e.pagado; }));
+    return { total: total, pend: pend, paid: total - pend, n: list.length };
+  }
+  function edoSorted(list) {
+    return list.slice().sort(function (a, b) { return (a.fecha || '').localeCompare(b.fecha || '') || (a.creado || 0) - (b.creado || 0); });
+  }
+  function renderEstado() {
+    var data = edoData();
+    var sel = $('edoPersona');
+    sel.textContent = '';
+    var o0 = document.createElement('option'); o0.value = ''; o0.textContent = data.order.length ? 'Elige una persona' : 'Aún no hay gastos'; sel.appendChild(o0);
+    data.order.forEach(function (k) {
+      var o = document.createElement('option'); o.value = k;
+      o.textContent = data.map[k].name + ' (' + data.map[k].list.length + ')';
+      sel.appendChild(o);
+    });
+    if (!data.map[edoSel]) edoSel = '';
+    sel.value = edoSel;
+    var body = $('edoBody'); body.textContent = '';
+    $('edoCopiar').disabled = !edoSel; $('edoPdf').disabled = !edoSel;
+    if (!edoSel) { body.appendChild(el('p', 'edo-empty', 'Elige a quién quieres ver y aquí aparece su estado de cuenta con todos sus gastos.')); return; }
+    var p = data.map[edoSel], t = edoTotals(p.list);
+    var stats = el('div', 'edo-stats');
+    [['Total gastado', money(t.total), ''], ['Ya pagado', money(t.paid), 'ok'], ['Por pagar', money(t.pend), t.pend > 0 ? 'warn' : ''], ['Gastos', String(t.n), '']].forEach(function (x) {
+      var d = el('div', 'edo-stat'); d.appendChild(el('p', 'label', x[0])); d.appendChild(el('p', 'v ' + x[2], x[1])); stats.appendChild(d);
+    });
+    body.appendChild(stats);
+    var chips = el('div', 'edo-chips');
+    CARDS.forEach(function (c) {
+      var l = p.list.filter(function (e) { return e.tarjeta === c.id; });
+      if (!l.length) return;
+      var ch = el('div', 'chip'); ch.appendChild(el('b', null, c.name)); ch.appendChild(el('span', null, money(sum(l)))); ch.appendChild(el('small', null, l.length + (l.length === 1 ? ' gasto' : ' gastos')));
+      chips.appendChild(ch);
+    });
+    body.appendChild(chips);
+    var ul = el('ul', 'edo-rows');
+    edoSorted(p.list).forEach(function (e) {
+      var li = el('li', 'edo-row');
+      var left = el('div');
+      left.appendChild(el('p', 'concepto', e.concepto || 'Gasto sin concepto'));
+      var meta = dateLabel(e.fecha) + ' · Tarjeta ' + cardOf(e.tarjeta).name + (e.pagado ? ' · Pagó el ' + dateLabel(e.fechaPago) : '');
+      left.appendChild(el('p', 'meta', meta));
+      if (e.nota) left.appendChild(el('p', 'nota', e.nota));
+      li.appendChild(left);
+      li.appendChild(el('p', 'm', money(e.monto)));
+      li.appendChild(el('span', 'pill ' + (e.pagado ? 'paid' : 'pend'), e.pagado ? 'Pagado' : 'Pendiente'));
+      ul.appendChild(li);
+    });
+    body.appendChild(ul);
+    var foot = el('div', 'edo-foot');
+    foot.appendChild(el('span', null, 'Saldo por pagar'));
+    foot.appendChild(el('span', null, money(t.pend)));
+    body.appendChild(foot);
+  }
+  function edoText() {
+    var p = edoData().map[edoSel]; if (!p) return '';
+    var t = edoTotals(p.list);
+    var L = ['ESTADO DE CUENTA', p.name, 'Al ' + dateLabel(todayISO(), true), ''];
+    edoSorted(p.list).forEach(function (e) {
+      L.push(dateLabel(e.fecha) + ' · ' + (e.concepto || 'Gasto') + ' · Tarjeta ' + cardOf(e.tarjeta).name + ' · ' + money(e.monto) + ' · ' + (e.pagado ? 'Pagado' + (e.fechaPago ? ' el ' + dateLabel(e.fechaPago) : '') : 'Pendiente'));
+    });
+    L.push('', 'Total gastado: ' + money(t.total), 'Ya pagado: ' + money(t.paid), 'Saldo por pagar: ' + money(t.pend));
+    return L.join('\n');
+  }
+
   function renderPeople() {
     var map = {};
     state.expenses.forEach(function (e) {
@@ -559,7 +669,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       : 'No hay gastos en este filtro.';
   }
 
-  function renderAll() { renderSummary(); renderCards(); renderPeople(); renderList(); }
+  function renderAll() { renderSummary(); renderCards(); renderEstado(); renderPeople(); renderList(); }
 
   /* Formulario */
   function showErr(msg) { var e = $('err'); e.textContent = msg || ''; e.hidden = !msg; }
@@ -652,6 +762,79 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
   });
   document.querySelectorAll('.tab').forEach(function (t) {
     t.addEventListener('click', function () { filter = t.dataset.f; confirmId = null; renderList(); });
+  });
+
+  /* Estado de cuenta */
+  $('edoPersona').addEventListener('change', function () { edoSel = this.value; $('edoMsg').textContent = ''; renderEstado(); });
+  $('edoCopiar').addEventListener('click', function () {
+    var txt = edoText(), msg = $('edoMsg');
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      msg.textContent = ok ? 'Copiado. Ya puedes pegarlo en WhatsApp.' : 'No se pudo copiar el texto. Prueba con Descargar PDF.';
+    }
+    try { navigator.clipboard.writeText(txt).then(function () { msg.textContent = 'Copiado. Ya puedes pegarlo en WhatsApp.'; }, fallback); } catch (e) { fallback(); }
+  });
+  function slug(t) { return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'persona'; }
+  $('edoPdf').addEventListener('click', function () {
+    var msg = $('edoMsg');
+    var J = window.jspdf && window.jspdf.jsPDF;
+    var p = edoData().map[edoSel];
+    if (!p) return;
+    if (!J) { msg.textContent = 'No se pudo cargar el generador de PDF. Revisa tu conexión y recarga la página.'; return; }
+    var t = edoTotals(p.list);
+    var doc = new J({ unit: 'pt', format: 'a4' });
+    var W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40;
+    var X = { fecha: M, concepto: M + 68, tarjeta: M + 232, montoR: W - M - 82, estado: W - M - 72 };
+    var y = M;
+    function head() {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(110);
+      doc.text('FECHA', X.fecha, y); doc.text('CONCEPTO', X.concepto, y); doc.text('TARJETA', X.tarjeta, y);
+      doc.text('MONTO', X.montoR, y, { align: 'right' }); doc.text('ESTADO', X.estado, y);
+      y += 6; doc.setDrawColor(60); doc.setLineWidth(0.8); doc.line(M, y, W - M, y); y += 14;
+    }
+    doc.setTextColor(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text('Estado de cuenta', M, y + 8); y += 30;
+    doc.setFontSize(14); doc.text(p.name, M, y); y += 16;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(110); doc.text('Al ' + dateLabel(todayISO(), true), M, y); y += 26;
+    var cw = (W - 2 * M - 24) / 3;
+    [['Total gastado', money(t.total), [20, 20, 20]], ['Ya pagado', money(t.paid), [27, 112, 72]], ['Por pagar', money(t.pend), [143, 83, 0]]].forEach(function (x, i) {
+      var bx = M + i * (cw + 12);
+      doc.setDrawColor(200); doc.setLineWidth(0.6); doc.roundedRect(bx, y, cw, 48, 4, 4);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110); doc.text(x[0].toUpperCase(), bx + 10, y + 16);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(x[2][0], x[2][1], x[2][2]); doc.text(x[1], bx + 10, y + 37);
+    });
+    y += 48 + 28;
+    head();
+    edoSorted(p.list).forEach(function (e) {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      var con = doc.splitTextToSize(e.concepto || 'Gasto sin concepto', 155);
+      var nota = e.nota ? doc.splitTextToSize(e.nota, 155) : [];
+      var lines = Math.max(con.length + nota.length, e.pagado ? 2 : 1);
+      var rh = lines * 12 + 10;
+      if (y + rh > H - M - 40) { doc.addPage(); y = M; head(); }
+      doc.setTextColor(20); doc.text(dateLabel(e.fecha), X.fecha, y);
+      doc.text(con, X.concepto, y);
+      if (nota.length) { doc.setTextColor(110); doc.setFont('helvetica', 'italic'); doc.text(nota, X.concepto, y + con.length * 12); doc.setFont('helvetica', 'normal'); }
+      doc.setTextColor(20); doc.text(doc.splitTextToSize(cardOf(e.tarjeta).name, 88), X.tarjeta, y);
+      doc.setFont('helvetica', 'bold'); doc.text(money(e.monto), X.montoR, y, { align: 'right' });
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+      if (e.pagado) { doc.setTextColor(27, 112, 72); doc.text('Pagado', X.estado, y); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110); doc.text(dateLabel(e.fechaPago), X.estado, y + 11); }
+      else { doc.setTextColor(143, 83, 0); doc.text('Pendiente', X.estado, y); }
+      y += rh - 4; doc.setDrawColor(215); doc.setLineWidth(0.5); doc.line(M, y, W - M, y); y += 14;
+    });
+    if (y + 40 > H - M) { doc.addPage(); y = M + 10; }
+    y += 6; doc.setDrawColor(20); doc.setLineWidth(1.2); doc.line(M, y, W - M, y); y += 20;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(20);
+    doc.text('Saldo por pagar', M, y); doc.text(money(t.pend), W - M, y, { align: 'right' });
+    var n = doc.getNumberOfPages();
+    for (var i = 1; i <= n; i++) {
+      doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130);
+      doc.text(p.name + ' · Estado de cuenta · Página ' + i + ' de ' + n, W / 2, H - 22, { align: 'center' });
+    }
+    try { doc.save('estado-de-cuenta-' + slug(p.name) + '-' + todayISO() + '.pdf'); msg.textContent = 'PDF descargado.'; }
+    catch (err) { msg.textContent = 'No se pudo crear el PDF.'; }
   });
 
   /* Respaldo */
