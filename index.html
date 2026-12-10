@@ -258,6 +258,9 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       <label class="field"><span>Persona</span>
         <select id="edoPersona"></select>
       </label>
+      <label class="field"><span>Desde la fecha</span>
+        <input id="edoDesde" type="date">
+      </label>
       <label class="field"><span>Hasta la fecha</span>
         <input id="edoHasta" type="date">
       </label>
@@ -512,14 +515,27 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     $('cardsSum').textContent = 'Suma de las tres: ' + money(total);
   }
 
-  var edoSel = '', edoHasta = '';
+  var edoSel = '', edoHasta = '', edoDesde = '';
+  function edoDesdeEf() { return edoDesde && edoDesde !== edoPrimera(edoSel) ? edoDesde : ''; }
+  function edoPrimera(k) {
+    var f = '';
+    state.expenses.forEach(function (e) { if (personKey(e.persona) === k && e.fecha && (!f || e.fecha < f)) f = e.fecha; });
+    return f;
+  }
+  function edoRango() {
+    var edoDesde = edoDesdeEf();
+    if (edoDesde && edoHasta) return 'Gastos del ' + dateLabel(edoDesde, true) + ' al ' + dateLabel(edoHasta, true);
+    if (edoDesde) return 'Gastos desde el ' + dateLabel(edoDesde, true);
+    if (edoHasta) return 'Gastos hasta el ' + dateLabel(edoHasta, true);
+    return '';
+  }
   function personKey(n) { return (n || '').trim().toLowerCase() || '(sin nombre)'; }
   function edoData() {
     var map = {}, order = [];
     state.expenses.forEach(function (e) {
       var k = personKey(e.persona);
       if (!map[k]) { map[k] = { name: e.persona.trim() || 'Sin nombre', list: [] }; order.push(k); }
-      if (!edoHasta || e.fecha <= edoHasta) map[k].list.push(e);
+      if ((!edoDesde || e.fecha >= edoDesde) && (!edoHasta || e.fecha <= edoHasta)) map[k].list.push(e);
     });
     order.sort(function (a, b) { return map[a].name.localeCompare(map[b].name, 'es'); });
     return { map: map, order: order };
@@ -550,10 +566,10 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     var p = data.map[edoSel], t = edoTotals(p.list);
     if (!p.list.length) {
       $('edoCopiar').disabled = true; $('edoPdf').disabled = true;
-      body.appendChild(el('p', 'edo-empty', 'Esta persona no tiene gastos hasta el ' + dateLabel(edoHasta, true) + '.'));
+      body.appendChild(el('p', 'edo-empty', 'Esta persona no tiene gastos en ese periodo.'));
       return;
     }
-    if (edoHasta) body.appendChild(el('p', 'muted', 'Mostrando gastos hasta el ' + dateLabel(edoHasta, true) + '. El estado de pago es el de hoy.'));
+    if (edoRango()) body.appendChild(el('p', 'muted', edoRango() + '. El estado de pago es el de hoy.'));
     var stats = el('div', 'edo-stats');
     [['Total gastado', money(t.total), ''], ['Ya pagado', money(t.paid), 'ok'], ['Por pagar', money(t.pend), t.pend > 0 ? 'warn' : ''], ['Gastos', String(t.n), '']].forEach(function (x) {
       var d = el('div', 'edo-stat'); d.appendChild(el('p', 'label', x[0])); d.appendChild(el('p', 'v ' + x[2], x[1])); stats.appendChild(d);
@@ -589,7 +605,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
   function edoText() {
     var p = edoData().map[edoSel]; if (!p) return '';
     var t = edoTotals(p.list);
-    var L = ['ESTADO DE CUENTA', p.name, edoHasta ? 'Gastos hasta el ' + dateLabel(edoHasta, true) : 'Al ' + dateLabel(todayISO(), true), ''];
+    var L = ['ESTADO DE CUENTA', p.name, edoRango() || 'Al ' + dateLabel(todayISO(), true), ''];
     edoSorted(p.list).forEach(function (e) {
       L.push(dateLabel(e.fecha) + ' · ' + (e.concepto || 'Gasto') + ' · Tarjeta ' + cardOf(e.tarjeta).name + ' · ' + money(e.monto) + ' · ' + (e.pagado ? 'Pagado' + (e.fechaPago ? ' el ' + dateLabel(e.fechaPago) : '') : 'Pendiente'));
     });
@@ -775,9 +791,13 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
   });
 
   /* Estado de cuenta */
-  $('edoPersona').addEventListener('change', function () { edoSel = this.value; $('edoMsg').textContent = ''; renderEstado(); });
+  $('edoPersona').addEventListener('change', function () {
+    edoSel = this.value; edoDesde = edoSel ? edoPrimera(edoSel) : ''; $('edoDesde').value = edoDesde;
+    $('edoMsg').textContent = ''; renderEstado();
+  });
   $('edoHasta').addEventListener('change', function () { edoHasta = ISO.test(this.value) ? this.value : ''; $('edoMsg').textContent = ''; renderEstado(); });
-  $('edoTodo').addEventListener('click', function () { edoHasta = ''; $('edoHasta').value = ''; $('edoMsg').textContent = ''; renderEstado(); });
+  $('edoDesde').addEventListener('change', function () { edoDesde = ISO.test(this.value) ? this.value : ''; $('edoMsg').textContent = ''; renderEstado(); });
+  $('edoTodo').addEventListener('click', function () { edoHasta = ''; edoDesde = edoSel ? edoPrimera(edoSel) : ''; $('edoHasta').value = ''; $('edoDesde').value = edoDesde; $('edoMsg').textContent = ''; renderEstado(); });
   $('edoCopiar').addEventListener('click', function () {
     var txt = edoText(), msg = $('edoMsg');
     function fallback() {
@@ -809,7 +829,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     }
     doc.setTextColor(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text('Estado de cuenta', M, y + 8); y += 30;
     doc.setFontSize(14); doc.text(p.name, M, y); y += 16;
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(110); doc.text(edoHasta ? 'Gastos hasta el ' + dateLabel(edoHasta, true) : 'Al ' + dateLabel(todayISO(), true), M, y); y += 26;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(110); doc.text(edoRango() || 'Al ' + dateLabel(todayISO(), true), M, y); y += 26;
     var cw = (W - 2 * M - 24) / 3;
     [['Total gastado', money(t.total), [20, 20, 20]], ['Ya pagado', money(t.paid), [27, 112, 72]], ['Por pagar', money(t.pend), [143, 83, 0]]].forEach(function (x, i) {
       var bx = M + i * (cw + 12);
