@@ -348,6 +348,15 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     { id: 'judith', name: 'Judith Chacalo', tag: 'Adicional' }
   ];
   function cardOf(id) { return CARDS.filter(function (c) { return c.id === id; })[0] || CARDS[0]; }
+  /* Migración única: asigna tarjeta a los gastos que se registraron antes de existir ese campo. */
+  var MIGRA = {"a4d9dfed-1787-499d-acce-36352a374516":"simon","53f425c6-3939-4765-b6f4-5deb0a3a5c45":"simon","5d7122e1-2dfd-438a-a56c-e08ea068768b":"simon","3e3f9ef6-3a73-429e-8fec-1894368013a2":"simon","a5c033d6-a27f-4c61-9d75-a9e64fab8034":"simon","f531f780-a420-45eb-9cc0-c35c14220f54":"simon","4fad3071-4c36-4d56-9309-4dd290510a2d":"simon","0d8fd86c-6c1b-491c-952d-668d5b430bbf":"simon","6dd1d61a-ab89-4ddb-966c-aff7ad40213d":"simon","d5a990fc-76ca-4dc1-90ce-0b4a2dade537":"simon","0bb7da7b-1a2d-43f9-8e1e-754fc880d152":"simon","15b8104a-548b-484d-9f31-69b0d1e689c2":"isaac","afb0968b-a0a3-4988-8a43-c9967f30f873":"isaac","51ceac5f-a989-4ff6-b00a-e8cf9c3014e1":"isaac","6310970b-617a-475b-a483-e384738943ab":"judith","0436a44a-6da6-4d5f-8c8a-797b416302cf":"isaac","d927a104-8db5-438c-8c96-6f3098d7d2d1":"isaac","c1178729-8c3d-44ec-b2d5-5d99fd85fbb6":"isaac","aad1f200-d4f6-40d4-a58b-07771126991b":"isaac","28971a5d-ecae-4a99-84c2-3b5574da1057":"isaac","9a46b90e-084d-4b0a-9c3b-a0c6679c52d3":"isaac","c95e9700-6429-498a-a1d1-2554dd665c70":"isaac","1610e499-a0b4-4349-9031-07d9b066e1e6":"isaac","8eb9a17f-2026-4b4e-92d4-0f4ef55e5f7d":"judith","43269043-0017-40f1-b270-e0b6618b0d5f":"judith","bd3c94f0-cd9e-4309-8375-d8960a0e44f2":"judith","4bcdc8fa-0686-4975-a702-ba3d444d2974":"isaac","8918e825-a1fa-4af3-90fe-d8932c9ed499":"isaac","55d57144-4b0d-4bc0-b6d7-2680d8a11ba4":"isaac"};
+  var migrado = false;
+  function migrar(list) {
+    return list.map(function (e) {
+      if (e && e.tarjeta === undefined && MIGRA[e.id]) { migrado = true; return Object.assign({}, e, { tarjeta: MIGRA[e.id] }); }
+      return e;
+    });
+  }
   var ISO = /^\d{4}-\d{2}-\d{2}$/;
   function clean(e) {
     e = e || {};
@@ -377,7 +386,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       var raw = localStorage.getItem(LS);
       if (raw) {
         var o = JSON.parse(raw);
-        if (o && Array.isArray(o.expenses)) state.expenses = o.expenses.map(clean);
+        if (o && Array.isArray(o.expenses)) state.expenses = migrar(o.expenses).map(clean);
       }
     } catch (e) {}
   }
@@ -660,7 +669,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     try {
       var o = JSON.parse($('respaldo').value);
       if (!o || !Array.isArray(o.expenses)) throw new Error('formato');
-      state.expenses = o.expenses.map(clean);
+      state.expenses = migrar(o.expenses).map(clean);
       confirmId = null; resetForm(); renderAll(); persist();
       msg.textContent = 'Restaurado: ' + state.expenses.length + ' gastos.';
     } catch (e) {
@@ -699,10 +708,11 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       setStatus('db-ok');
       if (writing || dirty || d.updatedAt === known) return;
       known = d.updatedAt;
-      state.expenses = d.expenses.map(clean);
+      state.expenses = migrar(d.expenses).map(clean);
       confirmId = null;
       saveLocal();
       renderAll();
+      if (migrado) { migrado = false; persist(); }
     }
 
     pull();
