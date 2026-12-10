@@ -83,6 +83,17 @@ h1 { font-size: 30px; line-height: 1.15; font-weight: 700; margin-top: 4px; }
 .stat + .stat { border-left: 1px solid var(--line); }
 .stat .v { font-family: var(--font-head); font-variant-numeric: tabular-nums; font-size: 24px; font-weight: 600; margin-top: 4px; overflow-wrap: anywhere; }
 .stat .s { font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+.cards-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.cards-h h2 { font-size: 18px; font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.tcard { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: var(--bg); min-width: 0; }
+.tcard .tn { font-weight: 600; overflow-wrap: anywhere; }
+.tcard .tt { font-size: 12px; color: var(--muted); }
+.tcard .tv { font-family: var(--font-head); font-variant-numeric: tabular-nums; font-size: 24px; font-weight: 600; margin-top: 8px; overflow-wrap: anywhere; }
+.tcard .ts { font-size: 13px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.tbar { height: 6px; border-radius: 3px; background: var(--track); margin-top: 10px; overflow: hidden; }
+.tbar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; }
 .v.warn { color: var(--warn); }
 .v.ok { color: var(--ok); }
 
@@ -146,6 +157,7 @@ details.backup summary { cursor: pointer; color: var(--muted); font-weight: 500;
 details.backup .body { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .estado { color: var(--muted); font-size: 13px; text-align: center; }
 @media (max-width: 600px) {
+  .cards { grid-template-columns: 1fr; }
   h1 { font-size: 26px; }
   .days-n { font-size: 52px; }
   .big { font-size: 34px; }
@@ -212,6 +224,14 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     </div>
   </section>
 
+  <section class="card" aria-labelledby="cardsT">
+    <div class="cards-h">
+      <h2 id="cardsT">Gasto por tarjeta</h2>
+      <p class="muted" id="cardsSum"></p>
+    </div>
+    <div class="cards" id="cardsBox"></div>
+  </section>
+
   <section class="card people" id="peopleCard" hidden aria-labelledby="peopleT">
     <h2 id="peopleT">Quién te debe</h2>
     <div class="chips" id="chips"></div>
@@ -222,6 +242,13 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     <div class="grid">
       <label class="field"><span>Quién lo hizo</span>
         <input id="persona" list="personas" autocomplete="off" placeholder="Nombre de la persona" maxlength="80">
+      </label>
+      <label class="field"><span>Tarjeta usada</span>
+        <select id="tarjetaSel">
+          <option value="simon">Simon Birch (titular)</option>
+          <option value="isaac">Isaac Birch (adicional)</option>
+          <option value="judith">Judith Chacalo (adicional)</option>
+        </select>
       </label>
       <label class="field"><span>Qué se compró (opcional)</span>
         <input id="concepto" autocomplete="off" placeholder="Concepto" maxlength="120">
@@ -300,7 +327,8 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
   var $ = function (id) { return document.getElementById(id); };
 
   function money(n) {
-    return Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    var dd = Math.abs(n % 1) > 0.0001 ? 2 : 0;
+    return Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: dd, maximumFractionDigits: 2 });
   }
   function pad(n) { return String(n).padStart(2, '0'); }
   function todayISO() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -314,12 +342,19 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
     return 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
+  var CARDS = [
+    { id: 'simon', name: 'Simon Birch', tag: 'Titular' },
+    { id: 'isaac', name: 'Isaac Birch', tag: 'Adicional' },
+    { id: 'judith', name: 'Judith Chacalo', tag: 'Adicional' }
+  ];
+  function cardOf(id) { return CARDS.filter(function (c) { return c.id === id; })[0] || CARDS[0]; }
   var ISO = /^\d{4}-\d{2}-\d{2}$/;
   function clean(e) {
     e = e || {};
     return {
       id: String(e.id || uid()),
       persona: String(e.persona || '').slice(0, 80),
+      tarjeta: cardOf(e.tarjeta).id,
       concepto: String(e.concepto || '').slice(0, 120),
       monto: Number(e.monto) || 0,
       fecha: ISO.test(e.fecha || '') ? e.fecha : todayISO(),
@@ -412,6 +447,27 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     else { $('ritmo').textContent = money(Math.ceil(falta / Math.max(left, 1))); $('ritmoS').textContent = 'por día hasta el cierre'; }
   }
 
+  function renderCards() {
+    var total = sum(state.expenses);
+    var box = $('cardsBox'); box.textContent = '';
+    CARDS.forEach(function (c) {
+      var list = state.expenses.filter(function (e) { return e.tarjeta === c.id; });
+      var t = sum(list);
+      var pct = total > 0 ? t / total * 100 : 0;
+      var d = el('div', 'tcard');
+      var head = el('div');
+      head.appendChild(el('p', 'tn', c.name));
+      head.appendChild(el('p', 'tt', c.tag));
+      d.appendChild(head);
+      d.appendChild(el('p', 'tv', money(t)));
+      d.appendChild(el('p', 'ts', list.length + (list.length === 1 ? ' gasto' : ' gastos') + ' · ' + (Math.round(pct * 10) / 10).toLocaleString('es-MX') + '% del total'));
+      var bar = el('div', 'tbar'); var fill = document.createElement('i'); fill.style.width = pct + '%'; bar.appendChild(fill);
+      d.appendChild(bar);
+      box.appendChild(d);
+    });
+    $('cardsSum').textContent = 'Suma de las tres: ' + money(total);
+  }
+
   function renderPeople() {
     var map = {};
     state.expenses.forEach(function (e) {
@@ -444,7 +500,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
     li.dataset.id = e.id;
     var main = el('div', 'item-main');
     main.appendChild(el('p', 'concepto', e.concepto || 'Gasto sin concepto'));
-    var parts = [e.persona || 'Sin nombre', dateLabel(e.fecha)];
+    var parts = [e.persona || 'Sin nombre', 'Tarjeta ' + cardOf(e.tarjeta).name, dateLabel(e.fecha)];
     if (e.pagado) parts.push('Pagó el ' + dateLabel(e.fechaPago));
     main.appendChild(el('p', 'meta', parts.join(' · ')));
     if (e.nota) main.appendChild(el('p', 'nota', e.nota));
@@ -494,14 +550,14 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       : 'No hay gastos en este filtro.';
   }
 
-  function renderAll() { renderSummary(); renderPeople(); renderList(); }
+  function renderAll() { renderSummary(); renderCards(); renderPeople(); renderList(); }
 
   /* Formulario */
   function showErr(msg) { var e = $('err'); e.textContent = msg || ''; e.hidden = !msg; }
   function resetForm() {
     editingId = null;
     $('persona').value = ''; $('concepto').value = ''; $('monto').value = ''; $('nota').value = '';
-    $('fecha').value = todayISO(); $('estadoSel').value = 'pend';
+    $('fecha').value = todayISO(); $('estadoSel').value = 'pend'; $('tarjetaSel').value = 'simon';
     $('fechaPago').value = ''; $('fechaPago').disabled = true;
     $('formT').textContent = 'Nuevo gasto';
     $('guardar').textContent = 'Agregar gasto';
@@ -531,6 +587,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       fecha: $('fecha').value || todayISO(),
       pagado: paid,
       fechaPago: paid ? ($('fechaPago').value || todayISO()) : '',
+      tarjeta: $('tarjetaSel').value,
       nota: $('nota').value.trim(),
       creado: editingId ? (state.expenses.filter(function (e) { return e.id === editingId; })[0] || {}).creado : Date.now()
     });
@@ -565,7 +622,7 @@ details.backup .body { margin-top: 12px; display: flex; flex-direction: column; 
       $('persona').value = e.persona; $('concepto').value = e.concepto; $('monto').value = e.monto;
       $('fecha').value = e.fecha; $('estadoSel').value = e.pagado ? 'paid' : 'pend';
       $('fechaPago').disabled = !e.pagado; $('fechaPago').value = e.fechaPago || '';
-      $('nota').value = e.nota;
+      $('nota').value = e.nota; $('tarjetaSel').value = e.tarjeta;
       $('formT').textContent = 'Editar gasto';
       $('guardar').textContent = 'Guardar cambios';
       $('cancelar').hidden = false;
